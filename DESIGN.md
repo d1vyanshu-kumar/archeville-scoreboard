@@ -1,0 +1,150 @@
+# Archeville Super-Archy Tournament Scoreboard — Technical Design
+
+## 1. Goal
+
+A Java console application that reads tournament input line by line, maintains a
+scoreboard with correct individual scores, team scores, and bonuses, handles
+corrections and substitutions, rejects invalid input, explains every point
+earned, and declares a winner.
+
+## 2. Non-Goals
+
+- No web server, REST API, or UI.
+- No database — all state lives in memory.
+- No framework (Spring, Quarkus, etc.).
+- No external libraries beyond JUnit 5 for testing.
+
+## 3. Assumptions
+
+These are decisions made where the specification is ambiguous. Each is marked
+**CONFIRMED** once the evaluator responds, or **ASSUMED** if proceeding without
+confirmation.
+
+| # | Assumption | Status |
+|---|-----------|--------|
+| A1 | Individual scores do NOT include the team bonus. The bonus is a team-level concept. | ASSUMED |
+| A2 | Two F hits (both miss) do NOT earn a same-circle bonus. F means "miss", not a scoring circle. | ASSUMED |
+| A3 | A correction applies only to the most recently completed round and only to an archer who shot in that round. | ASSUMED |
+| A4 | A correction that would set the circle to its current value is rejected (no-op correction). | ASSUMED |
+| A5 | The same arrow can be corrected more than once before the next round starts. | ASSUMED |
+| A6 | If a round line is rejected, the next valid round line retries the same round (round number does not advance). | ASSUMED |
+| A7 | After a substitution, a new ORDER line must appear before the next round line. Round lines without a valid ORDER after substitution are rejected. | ASSUMED |
+| A8 | Each team may substitute at most once during the entire tournament. | SPEC |
+| A9 | The tournament ends at the end of the round in which a team reaches 60+. Corrections to that round are still allowed before the winner is finalized. | ASSUMED |
+| A10 | If two or more teams reach 60+ in the same round with the same highest score, report a tie naming all tied teams. | ASSUMED |
+| A11 | If the input ends and no team has reached 60, print current standings and "No winner yet." | ASSUMED |
+| A12 | The ORDER line lists exactly two active archers per team. The order determines how comma-separated round results map to archers. | SPEC |
+
+## 4. Key Design Decision: Facts Over Totals
+
+**Store the facts. Compute the scores.**
+
+The application stores every shot as a fact: `(round, archer, circle, originalCircle)`.
+All scores — individual totals, team totals, bonuses — are computed from these
+facts on demand.
+
+Why this matters:
+- **Corrections** only change one fact. All derived numbers recompute correctly.
+- **EXPLAIN** and the scoreboard use the same computation, so they can never
+  disagree.
+- **Bonuses** are always consistent with the actual shots. No "forgot to update
+  the bonus counter" bugs.
+
+For this tournament size (a few teams, a few rounds), computing from facts on
+every query is negligible cost.
+
+## 5. Domain Model
+
+```
+Circle          enum: A, B, C, D, E, F
+Archer          record(name, teamName)
+Team            name, archer1, archer2, reserve, activeArchers, substitutionUsed
+Shot            round, archerName, circle, originalCircle (null if never corrected)
+RoundRecord     roundNumber, list of Shots, wasAccepted
+Tournament      list of Teams, list of all Shots, currentRound, archerOrder,
+                finished, winner
+```
+
+Key points:
+- `Shot.originalCircle` is set only when a correction changes the circle. This
+  lets EXPLAIN print "(corrected from B)".
+- `Team.activeArchers` changes on substitution. Historical shots from the
+  injured archer remain in the shot list and still count toward the team total.
+- All archers (including injured and reserve-before-activation) are tracked.
+
+## 6. Scoring Rules (Formalized)
+
+For round `r` (1-indexed) and circle `c`:
+
+```
+points(r, A) = r + 4
+points(r, B) = r + 3
+points(r, C) = r + 2
+points(r, D) = r + 1
+points(r, E) = r
+points(r, F) = 0
+```
+
+Equivalently: `points(r, c) = c == F ? 0 : (r + 4 - ordinal(c))` where
+A=0, B=1, C=2, D=3, E=4.
+
+**Team bonus:** If a team's two active archers both hit the same circle in a
+round AND that circle is not F → +2 bonus for that round.
+
+**Team score** = sum of all individual shot points for the team's archers
+(including injured) + sum of all bonuses.
+
+**Individual score** = sum of that archer's shot points (no bonus included).
+
+## 7. Processing Flow
+
+```
+Read line
+  ├── TEAMS block → register teams and archers
+  ├── ORDER ... → set archer mapping for round lines
+  ├── comma-separated values → process as round
+  │     ├── validate (count, valid circles)
+  │     ├── if invalid → reject, print reason, do NOT advance round
+  │     └── if valid → record shots, compute scores, check winner, print scoreboard
+  ├── CORRECTION archer: circle → find & update shot, recompute, print updated scoreboard
+  ├── SUBSTITUTE old -> new → validate, update team, require new ORDER
+  ├── EXPLAIN team → print detailed scoring history
+  └── blank/unknown → skip or reject
+```
+
+## 8. Error Handling Philosophy
+
+Rejections are **normal results**, not exceptions.
+
+Each command processor returns either a `Success` or a `Rejection(line, reason)`.
+The main loop prints rejection messages and continues.
+
+Invalid input never partially modifies tournament state. Validation happens
+before mutation.
+
+## 9. Output Format
+
+Following the sample output exactly:
+- After each round: team scores, individual scores, bonus points (3 tables).
+- After a correction: same 3 tables with header "Round N (corrected: ...)".
+- After EXPLAIN: itemized point lines for the team.
+- After substitution: confirmation message.
+- Rejection: `Rejected line "...": reason. Waiting for round N again.`
+- Winner: `Game over. <team> won.`
+
+## 10. Testing Strategy
+
+| Level | What | Tool |
+|-------|------|------|
+| Unit | Circle scoring across rounds, bonus logic | JUnit 5 parameterized |
+| Unit | Parser for each command type | JUnit 5 |
+| Unit | Correction/substitution validation | JUnit 5 |
+| Integration | Full sample input → compare to sample output | JUnit 5 |
+| Edge cases | F+F no bonus, double correction, second sub rejected, etc. | JUnit 5 |
+
+## 11. What I Would Improve With More Time
+
+- Configurable rules (different board sizes, different bonus amounts).
+- Persistent audit log to a file.
+- Interactive mode vs. file mode toggle.
+- Localization of output messages.
