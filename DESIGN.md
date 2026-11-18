@@ -25,12 +25,12 @@ confirmation.
 | A1 | Individual scores do NOT include the team bonus. The bonus is a team-level concept. | ASSUMED |
 | A2 | Two F hits (both miss) do NOT earn a same-circle bonus. F means "miss", not a scoring circle. | ASSUMED |
 | A3 | A correction applies only to the most recently completed round and only to an archer who shot in that round. | ASSUMED |
-| A4 | A correction that would set the circle to its current value is rejected (no-op correction). | ASSUMED |
-| A5 | The same arrow can be corrected more than once before the next round starts. | ASSUMED |
+| A4 | A correction to the currently recorded circle is accepted and retained in the audit trail, even though it does not change the score. | ASSUMED |
+| A5 | The same arrow can be corrected more than once before the next round starts; the full correction sequence is retained for EXPLAIN. | ASSUMED |
 | A6 | If a round line is rejected, the next valid round line retries the same round (round number does not advance). | ASSUMED |
 | A7 | After a substitution, a new ORDER line must appear before the next round line. Round lines without a valid ORDER after substitution are rejected. | ASSUMED |
 | A8 | Each team may substitute at most once during the entire tournament. | SPEC |
-| A9 | The tournament ends at the end of the round in which a team reaches 60+. Corrections to that round are still allowed before the winner is finalized. | ASSUMED |
+| A9 | A score of 60+ is provisional until final-round corrections have been read. The winner is finalized at end-of-input, or immediately before another round would begin. | SPEC INTERPRETATION |
 | A10 | If two or more teams reach 60+ in the same round with the same highest score, report a tie naming all tied teams. | ASSUMED |
 | A11 | If the input ends and no team has reached 60, print current standings and "No winner yet." | ASSUMED |
 | A12 | The ORDER line lists exactly two active archers per team. The order determines how comma-separated round results map to archers. | SPEC |
@@ -39,7 +39,7 @@ confirmation.
 
 **Store the facts. Compute the scores.**
 
-The application stores every shot as a fact: `(round, archer, circle, originalCircle)`.
+The application stores every shot as a fact: `(round, archer, circle, circleHistory)`.
 All scores — individual totals, team totals, bonuses — are computed from these
 facts on demand.
 
@@ -59,15 +59,15 @@ every query is negligible cost.
 Circle          enum: A, B, C, D, E, F
 Archer          record(name, teamName)
 Team            name, archer1, archer2, reserve, activeArchers, substitutionUsed
-Shot            round, archerName, circle, originalCircle (null if never corrected)
-RoundRecord     roundNumber, list of Shots, wasAccepted
+Shot            round, archerName, circle, circleHistory (initial value + corrections)
 Tournament      list of Teams, list of all Shots, currentRound, archerOrder,
                 finished, winner
 ```
 
 Key points:
-- `Shot.originalCircle` is set only when a correction changes the circle. This
-  lets EXPLAIN print "(corrected from B)".
+- `Shot.circleHistory` retains the initial recorded circle and every accepted
+  correction. This lets EXPLAIN show both a simple correction and a complete
+  multi-correction audit trail.
 - `Team.activeArchers` changes on substitution. Historical shots from the
   injured archer remain in the shot list and still count toward the team total.
 - All archers (including injured and reserve-before-activation) are tracked.
@@ -105,11 +105,11 @@ Read line
   ├── comma-separated values → process as round
   │     ├── validate (count, valid circles)
   │     ├── if invalid → reject, print reason, do NOT advance round
-  │     └── if valid → record shots, compute scores, check winner, print scoreboard
+  │     └── if valid → record shots, compute scores, print scoreboard
   ├── CORRECTION archer: circle → find & update shot, recompute, print updated scoreboard
   ├── SUBSTITUTE old -> new → validate, update team, require new ORDER
   ├── EXPLAIN team → print detailed scoring history
-  └── blank/unknown → skip or reject
+  └── end of input → finalize a qualifying team after final-round corrections
 ```
 
 ## 8. Error Handling Philosophy
@@ -130,7 +130,7 @@ Following the sample output exactly:
 - After EXPLAIN: itemized point lines for the team.
 - After substitution: confirmation message.
 - Rejection: `Rejected line "...": reason. Waiting for round N again.`
-- Winner: `Game over. <team> won.`
+- Winner: `Game over. <team> won.`; an equal highest qualifying score is reported as a tie.
 
 ## 10. Testing Strategy
 

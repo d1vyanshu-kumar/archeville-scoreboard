@@ -6,7 +6,9 @@ import com.archeville.scoreboard.input.InputParser;
 import com.archeville.scoreboard.output.ScoreboardPrinter;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The tournament engine: processes commands, enforces rules, manages state
@@ -23,9 +25,11 @@ import java.util.List;
  *   <li>Invalid round lines are rejected entirely — the round number does
  *       not advance.</li>
  *   <li>Corrections apply to the most recently completed round only.</li>
- *   <li>Each team may substitute at most once.</li>
- *   <li>The tournament ends when a team reaches 60+ points after a round
- *       or after a correction.</li>
+ *   <li>Substitutions occur only between completed rounds, and each team may
+ *       substitute at most once.</li>
+ *   <li>A score of 60+ is provisional while corrections for that completed
+ *       round are still possible. The tournament is finalized at end of input
+ *       or immediately before another round would begin.</li>
  * </ul>
  */
 public final class TournamentEngine {
@@ -40,6 +44,37 @@ public final class TournamentEngine {
 
     public Tournament tournament() {
         return tournament;
+    }
+
+    /**
+     * Finalizes the tournament once there are no more between-round commands
+     * to process. Call this once after the last input line.
+     *
+     * <p>This gives judges an opportunity to correct the final round before a
+     * winner is announced.
+     *
+     * @return {@code true} if the tournament is now finished
+     */
+    public boolean finalizeTournamentIfEligible() {
+        if (tournament.isFinished()) {
+            return true;
+        }
+
+        WinningTeams winners = findQualifyingTeams();
+        if (winners.teamNames().isEmpty()) {
+            return false;
+        }
+
+        if (winners.teamNames().size() == 1) {
+            String winner = winners.teamNames().getFirst();
+            tournament.finish(winner);
+            printer.printWinner(winner);
+        } else {
+            String tiedNames = String.join(", ", winners.teamNames());
+            tournament.finish(tiedNames);
+            printer.printTie(winners.teamNames(), winners.score());
+        }
+        return true;
     }
 
     /**
@@ -59,9 +94,17 @@ public final class TournamentEngine {
             return;
         }
 
+        // A completed round may still be corrected. Once a subsequent round
+        // arrives, that correction window has closed, so declare the winner
+        // instead of accepting another round.
+        if (cmd instanceof Command.Round && hasQualifyingTeam()) {
+            finalizeTournamentIfEligible();
+            return;
+        }
+
         switch (cmd) {
             case Command.Blank ignored    -> {} // skip
-            case Command.Order o          -> processOrder(o);
+            case Command.Order o          -> processOrder(o, line);
             case Command.Round r          -> processRound(r, line);
             case Command.Correction c     -> processCorrection(c, line);
             case Command.Substitution s   -> processSubstitution(s, line);
@@ -73,17 +116,49 @@ public final class TournamentEngine {
     // ORDER
     // ---------------------------------------------------------------
 
-    private void processOrder(Command.Order cmd) {
-        // Accept the ORDER. Validation is minimal: we trust the ORDER
-        // names but verify they're known archers.
+    private void processOrder(Command.Order cmd, String originalLine) {
         List<String> names = cmd.archerNames();
+
+        // 1. Count expected: every team contributes exactly 2 active archers
+        int expectedCount = tournament.teams().size() * 2;
+        if (names.size() != expectedCount) {
+            printer.printRejection(originalLine,
+                    "ORDER must list exactly " + expectedCount + " active archers, got " + names.size());
+            return;
+        }
+
+        // 2. Check for duplicates
+        Set<String> seen = new HashSet<>();
         for (String name : names) {
-            if (tournament.archerByName(name) == null) {
-                // Unknown archer — but the spec doesn't explicitly say
-                // to reject ORDER lines, so we accept and continue.
-                // The round processing will catch mismatches.
+            if (!seen.add(name)) {
+                printer.printRejection(originalLine,
+                        "Duplicate archer in ORDER: " + name);
+                return;
             }
         }
+
+        // 3. Every name must be a currently active archer
+        for (String name : names) {
+            Archer archer = tournament.archerByName(name);
+            if (archer == null) {
+                printer.printRejection(originalLine,
+                        name + " is not a known archer");
+                return;
+            }
+            // Find the team this archer belongs to
+            Team team = tournament.teamByName(archer.teamName());
+            if (team == null) {
+                printer.printRejection(originalLine,
+                        name + " is not a known archer");
+                return;
+            }
+            if (!team.isActive(name)) {
+                printer.printRejection(originalLine,
+                        name + " is not an active archer");
+                return;
+            }
+        }
+
         tournament.setArcherOrder(names);
     }
 
@@ -143,9 +218,9 @@ public final class TournamentEngine {
         tournament.addShots(roundShots);
         tournament.advanceRound();
 
-        // Print the scoreboard, then check for a winner
+        // Print the scoreboard. Winner finalization is deferred until no
+        // further correction can apply to this round.
         printer.printRoundScoreboard(tournament, round, null);
-        checkWinner();
     }
 
     // ---------------------------------------------------------------
@@ -188,8 +263,6 @@ public final class TournamentEngine {
         String note = archerName + " " + oldCircle + " -> " + newCircle;
         printer.printRoundScoreboard(tournament, lastRound, note);
 
-        // A correction can push a team over 60
-        checkWinner();
     }
 
     // ---------------------------------------------------------------
@@ -197,6 +270,12 @@ public final class TournamentEngine {
     // ---------------------------------------------------------------
 
     private void processSubstitution(Command.Substitution cmd, String originalLine) {
+        if (tournament.currentRound() == 1) {
+            printer.printRejection(originalLine,
+                    "A substitution can only be made between completed rounds");
+            return;
+        }
+
         String injuredName = cmd.injured();
         String replacementName = cmd.replacement();
 
@@ -248,11 +327,15 @@ public final class TournamentEngine {
     // Winner detection
     // ---------------------------------------------------------------
 
+    private boolean hasQualifyingTeam() {
+        return !findQualifyingTeams().teamNames().isEmpty();
+    }
+
     /**
-     * Checks whether any team has reached 60 or more points.
-     * If so, the highest-scoring team wins and the tournament ends.
+     * Finds every team that shares the highest qualifying score. A team must
+     * have reached 60 points to qualify.
      */
-    private void checkWinner() {
+    private WinningTeams findQualifyingTeams() {
         int maxScore = 0;
         List<String> qualifiedTeams = new ArrayList<>();
 
@@ -269,12 +352,10 @@ public final class TournamentEngine {
             }
         }
 
-        if (!qualifiedTeams.isEmpty()) {
-            String winner = qualifiedTeams.get(0);
-            tournament.finish(winner);
-            printer.printWinner(winner);
-        }
+        return new WinningTeams(qualifiedTeams, maxScore);
     }
+
+    private record WinningTeams(List<String> teamNames, int score) {}
 
     // ---------------------------------------------------------------
     // Helpers

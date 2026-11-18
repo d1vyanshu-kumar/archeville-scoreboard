@@ -51,6 +51,7 @@ class GoldenTest {
             engine.processLine(inputLines.get(i));
             if (tournament.isFinished()) break;
         }
+        engine.finalizeTournamentIfEligible();
 
         // Compare
         String actualOutput = outputBuffer.toString(StandardCharsets.UTF_8);
@@ -81,6 +82,7 @@ class GoldenTest {
             engine.processLine(inputLines.get(i));
             if (tournament.isFinished()) break;
         }
+        engine.finalizeTournamentIfEligible();
 
         assertTrue(tournament.isFinished());
         assertEquals("Gyrhuna", tournament.winnerTeamName());
@@ -107,6 +109,7 @@ class GoldenTest {
             engine.processLine(inputLines.get(i));
             if (tournament.isFinished()) break;
         }
+        engine.finalizeTournamentIfEligible();
 
         assertEquals(34, tournament.individualScore("János Diák"));
         assertEquals(30, tournament.individualScore("Süsü"));

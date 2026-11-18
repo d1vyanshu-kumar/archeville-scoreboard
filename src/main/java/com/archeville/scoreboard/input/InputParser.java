@@ -27,7 +27,7 @@ public final class InputParser {
      * TEAMS
      * TeamName: Archer1, Archer2; reserve ReserveName
      * ...
-     * (blank line ends the block)
+     * (a blank line or the first ORDER line ends the block)
      * </pre>
      *
      * @param lines all input lines
@@ -46,7 +46,8 @@ public final class InputParser {
         i++; // skip the "TEAMS" line itself
 
         List<Team> teams = new ArrayList<>();
-        while (i < lines.size() && !lines.get(i).isBlank()) {
+        while (i < lines.size() && !lines.get(i).isBlank()
+                && !isOrderLine(lines.get(i))) {
             teams.add(parseTeamLine(lines.get(i)));
             i++;
         }
@@ -69,21 +70,21 @@ public final class InputParser {
      * <p>Format: {@code "Gyrhuna: János Diák, Süsü; reserve Ludas Matyi"}
      */
     static Team parseTeamLine(String line) {
-        int colonIndex = line.indexOf(": ");
+        int colonIndex = line.indexOf(':');
         if (colonIndex < 0) {
             throw new IllegalArgumentException("Invalid team line: " + line);
         }
 
         String teamName = line.substring(0, colonIndex).trim();
-        String rest = line.substring(colonIndex + 2);
+        String rest = line.substring(colonIndex + 1).trim();
 
-        String[] reserveSplit = rest.split("; reserve ");
+        String[] reserveSplit = rest.split("\\s*;\\s*reserve\\s+", -1);
         if (reserveSplit.length != 2) {
             throw new IllegalArgumentException(
                     "Invalid team line (missing '; reserve '): " + line);
         }
 
-        String[] archerNames = reserveSplit[0].split(", ");
+        String[] archerNames = reserveSplit[0].split("\\s*,\\s*", -1);
         if (archerNames.length != 2) {
             throw new IllegalArgumentException(
                     "Expected 2 archers, got " + archerNames.length + ": " + line);
@@ -117,14 +118,26 @@ public final class InputParser {
 
         String trimmed = line.trim();
 
+        if (trimmed.equals("ORDER")) {
+            throw new IllegalArgumentException("Invalid ORDER format: " + line);
+        }
         if (trimmed.startsWith("ORDER ")) {
             return parseOrder(trimmed);
+        }
+        if (trimmed.equals("CORRECTION")) {
+            throw new IllegalArgumentException("Invalid correction format: " + line);
         }
         if (trimmed.startsWith("CORRECTION ")) {
             return parseCorrection(trimmed);
         }
+        if (trimmed.equals("SUBSTITUTE")) {
+            throw new IllegalArgumentException("Invalid substitution format: " + line);
+        }
         if (trimmed.startsWith("SUBSTITUTE ")) {
             return parseSubstitution(trimmed);
+        }
+        if (trimmed.equals("EXPLAIN")) {
+            throw new IllegalArgumentException("Invalid EXPLAIN format: " + line);
         }
         if (trimmed.startsWith("EXPLAIN ")) {
             return parseExplain(trimmed);
@@ -139,7 +152,7 @@ public final class InputParser {
     private static Command.Order parseOrder(String line) {
         // "ORDER János Diák, Süsü, Meilong, ..."
         String namesPart = line.substring("ORDER ".length());
-        List<String> names = Arrays.stream(namesPart.split(", "))
+        List<String> names = Arrays.stream(namesPart.split("\\s*,\\s*", -1))
                 .map(String::trim)
                 .toList();
         return new Command.Order(names);
@@ -148,19 +161,19 @@ public final class InputParser {
     private static Command.Correction parseCorrection(String line) {
         // "CORRECTION Süsü: A"
         String rest = line.substring("CORRECTION ".length());
-        int colonIndex = rest.lastIndexOf(": ");
+        int colonIndex = rest.lastIndexOf(':');
         if (colonIndex < 0) {
             throw new IllegalArgumentException("Invalid correction format: " + line);
         }
         String archerName = rest.substring(0, colonIndex).trim();
-        String circle = rest.substring(colonIndex + 2).trim();
+        String circle = rest.substring(colonIndex + 1).trim();
         return new Command.Correction(archerName, circle);
     }
 
     private static Command.Substitution parseSubstitution(String line) {
         // "SUBSTITUTE Tianlong -> Shenlong"
         String rest = line.substring("SUBSTITUTE ".length());
-        String[] parts = rest.split(" -> ");
+        String[] parts = rest.split("\\s*->\\s*", -1);
         if (parts.length != 2) {
             throw new IllegalArgumentException("Invalid substitution format: " + line);
         }
@@ -175,10 +188,16 @@ public final class InputParser {
 
     private static Command.Round parseRound(String line) {
         // "A,B,C,D,E,F"
-        List<String> values = Arrays.stream(line.split(","))
+        // Use split limit -1 to preserve trailing empty strings from broken tablets
+        List<String> values = Arrays.stream(line.split(",", -1))
                 .map(String::trim)
                 .toList();
         return new Command.Round(values);
+    }
+
+    private static boolean isOrderLine(String line) {
+        String trimmed = line.trim();
+        return trimmed.equals("ORDER") || trimmed.startsWith("ORDER ");
     }
 
     /**

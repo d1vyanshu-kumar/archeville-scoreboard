@@ -119,7 +119,15 @@ public final class ScoreboardPrinter {
                 line.append(String.format("Round %d  %-" + maxNameLen + "s  %s  %d",
                         round, shot.archerName(), shot.circle(), points));
                 if (shot.wasCorrected()) {
-                    line.append("  (corrected from ").append(shot.originalCircle()).append(")");
+                    if (shot.circleHistory().size() == 2) {
+                        line.append("  (corrected from ").append(shot.originalCircle()).append(")");
+                    } else {
+                        line.append("  (corrections: ")
+                                .append(shot.circleHistory().stream()
+                                        .map(Circle::name)
+                                        .collect(Collectors.joining(" -> ")))
+                                .append(")");
+                    }
                 }
                 out.println(line);
             }
@@ -187,6 +195,14 @@ public final class ScoreboardPrinter {
      */
     public void printWinner(String teamName) {
         out.println("Game over. " + teamName + " won.");
+    }
+
+    /**
+     * Prints a tie announcement when multiple teams share the highest score.
+     */
+    public void printTie(List<String> teams, int score) {
+        out.println("Game over. Tie between " + String.join(" and ", teams)
+                + " at " + score + " points.");
     }
 
     /**

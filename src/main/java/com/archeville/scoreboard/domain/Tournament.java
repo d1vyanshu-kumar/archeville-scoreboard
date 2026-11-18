@@ -27,6 +27,7 @@ public final class Tournament {
     private boolean orderRequiredBeforeNextRound; // true after a substitution
 
     public Tournament(List<Team> teams) {
+        validateRoster(teams);
         this.teams = Collections.unmodifiableList(new ArrayList<>(teams));
         this.teamsByName = new LinkedHashMap<>();
         this.archersByName = new LinkedHashMap<>();
@@ -41,6 +42,50 @@ public final class Tournament {
             archersByName.put(team.archer1().name(), team.archer1());
             archersByName.put(team.archer2().name(), team.archer2());
             archersByName.put(team.reserve().name(), team.reserve());
+        }
+    }
+
+    /**
+     * Validates roster identities before building lookup maps. Archer names are
+     * protocol identifiers used by ORDER, CORRECTION, and SUBSTITUTE commands,
+     * so they must be unique across the tournament.
+     */
+    private static void validateRoster(List<Team> teams) {
+        if (teams == null || teams.isEmpty()) {
+            throw new IllegalArgumentException("Tournament must contain at least one team");
+        }
+
+        Set<String> teamNames = new HashSet<>();
+        Set<String> archerNames = new HashSet<>();
+        for (Team team : teams) {
+            if (team == null) {
+                throw new IllegalArgumentException("Tournament contains a null team");
+            }
+            requireUniqueName(team.name(), "team", teamNames);
+            validateArcher(team.archer1(), team.name(), archerNames);
+            validateArcher(team.archer2(), team.name(), archerNames);
+            validateArcher(team.reserve(), team.name(), archerNames);
+        }
+    }
+
+    private static void validateArcher(Archer archer, String teamName,
+                                       Set<String> archerNames) {
+        if (archer == null) {
+            throw new IllegalArgumentException("Team " + teamName + " contains a null archer");
+        }
+        if (!teamName.equals(archer.teamName())) {
+            throw new IllegalArgumentException("Archer " + archer.name()
+                    + " belongs to " + archer.teamName() + ", not " + teamName);
+        }
+        requireUniqueName(archer.name(), "archer", archerNames);
+    }
+
+    private static void requireUniqueName(String name, String kind, Set<String> names) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("A " + kind + " name must not be blank");
+        }
+        if (!names.add(name)) {
+            throw new IllegalArgumentException("Duplicate " + kind + " name: " + name);
         }
     }
 
@@ -179,9 +224,9 @@ public final class Tournament {
     }
 
     /**
-     * Builds the display order of all archers (for individual scores).
-     * Active archers in ORDER sequence, with injured archers displayed after
-     * their replacement, and reserve archers appearing only after activation.
+     * Builds the display order of all archers (for individual scores) in team
+     * roster order. Injured archers remain visible and reserves appear only
+     * after activation.
      */
     public List<String> displayOrder() {
         List<String> display = new ArrayList<>();
@@ -189,10 +234,6 @@ public final class Tournament {
             for (Archer participant : team.allParticipants()) {
                 if (!display.contains(participant.name())) {
                     display.add(participant.name());
-                    // If this archer was injured and replaced, add injured archer
-                    // right before the replacement would appear — but actually
-                    // the injured archer is already in allParticipants, and the
-                    // reserve comes after. So allParticipants gives the right order.
                 }
             }
         }

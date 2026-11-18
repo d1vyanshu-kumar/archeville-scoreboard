@@ -1,12 +1,16 @@
 package com.archeville.scoreboard.domain;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
- * An immutable record of one arrow shot during the tournament.
+ * A record of one arrow shot during the tournament.
  *
  * <p>This is a "fact" in the event-sourcing sense: individual scores, team
  * scores, and bonuses are all computed from the list of shots. A correction
- * mutates {@code circle} and sets {@code originalCircle} to preserve the
- * audit trail.
+ * updates {@code circle}; the complete sequence of recorded circles is kept
+ * so the audit trail remains available even after multiple corrections.
  *
  * <p>We use a mutable class (not a record) because corrections need to update
  * the circle in place. The alternative — replacing shots in a list — adds
@@ -18,14 +22,14 @@ public final class Shot {
     private final String archerName;
     private final String teamName;
     private Circle circle;
-    private Circle originalCircle; // null if never corrected
+    private final List<Circle> circleHistory;
 
     public Shot(int round, String archerName, String teamName, Circle circle) {
         this.round = round;
         this.archerName = archerName;
         this.teamName = teamName;
         this.circle = circle;
-        this.originalCircle = null;
+        this.circleHistory = new ArrayList<>(List.of(circle));
     }
 
     public int round() {
@@ -45,28 +49,29 @@ public final class Shot {
     }
 
     public Circle originalCircle() {
-        return originalCircle;
+        return wasCorrected() ? circleHistory.getFirst() : null;
     }
 
     public boolean wasCorrected() {
-        return originalCircle != null;
+        return circleHistory.size() > 1;
     }
 
     /**
-     * Applies a correction to this shot. The current circle becomes the
-     * originalCircle (preserving audit history), and the new circle is set.
-     *
-     * <p>If the shot was already corrected once, originalCircle keeps the
-     * very first value (the one actually shot), not the intermediate correction.
+     * Returns the original recorded circle followed by every accepted
+     * correction, in chronological order.
+     */
+    public List<Circle> circleHistory() {
+        return Collections.unmodifiableList(circleHistory);
+    }
+
+    /**
+     * Applies a correction to this shot and records it in the audit history.
      *
      * @param newCircle the corrected circle
      */
     public void correct(Circle newCircle) {
-        if (this.originalCircle == null) {
-            this.originalCircle = this.circle;
-        }
-        // If corrected multiple times, originalCircle stays as the first original
         this.circle = newCircle;
+        this.circleHistory.add(newCircle);
     }
 
     @Override
@@ -74,7 +79,7 @@ public final class Shot {
         String base = "Shot{round=" + round + ", archer=" + archerName
                 + ", circle=" + circle;
         if (wasCorrected()) {
-            base += ", originalCircle=" + originalCircle;
+            base += ", circleHistory=" + circleHistory;
         }
         return base + "}";
     }

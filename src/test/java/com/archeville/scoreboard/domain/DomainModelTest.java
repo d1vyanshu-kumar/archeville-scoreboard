@@ -98,6 +98,47 @@ class DomainModelTest {
 
             assertEquals(Circle.A, shot.circle());
             assertEquals(Circle.C, shot.originalCircle());
+            assertEquals(java.util.List.of(Circle.C, Circle.B, Circle.A),
+                    shot.circleHistory());
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Tournament roster validation
+    // ---------------------------------------------------------------
+
+    @Nested
+    @DisplayName("Tournament roster validation")
+    class TournamentRosterValidation {
+
+        @Test
+        @DisplayName("Rejects duplicate team names")
+        void rejectsDuplicateTeamNames() {
+            Team first = new Team("Same",
+                    new Archer("Alice", "Same"), new Archer("Bob", "Same"),
+                    new Archer("Cara", "Same"));
+            Team second = new Team("Same",
+                    new Archer("Dan", "Same"), new Archer("Eve", "Same"),
+                    new Archer("Finn", "Same"));
+
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                    () -> new Tournament(java.util.List.of(first, second)));
+            assertEquals("Duplicate team name: Same", exception.getMessage());
+        }
+
+        @Test
+        @DisplayName("Rejects archer names reused across teams")
+        void rejectsDuplicateArcherNames() {
+            Team first = new Team("First",
+                    new Archer("Alex", "First"), new Archer("Bob", "First"),
+                    new Archer("Cara", "First"));
+            Team second = new Team("Second",
+                    new Archer("Alex", "Second"), new Archer("Dan", "Second"),
+                    new Archer("Eve", "Second"));
+
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                    () -> new Tournament(java.util.List.of(first, second)));
+            assertEquals("Duplicate archer name: Alex", exception.getMessage());
         }
     }
 

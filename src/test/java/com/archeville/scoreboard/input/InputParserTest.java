@@ -63,6 +63,21 @@ class InputParserTest {
         }
 
         @Test
+        @DisplayName("Allows ORDER directly after the final team")
+        void orderCanFollowTeamsWithoutBlankLine() {
+            List<String> lines = List.of(
+                    "TEAMS",
+                    "Gyrhuna: Alice, Bob; reserve Cara",
+                    "ORDER Alice, Bob"
+            );
+
+            InputParser.ParseResult result = InputParser.parseTeamsBlock(lines);
+
+            assertEquals(1, result.teams().size());
+            assertEquals(2, result.nextLineIndex());
+        }
+
+        @Test
         @DisplayName("Rejects missing TEAMS keyword")
         void rejectsMissingTeams() {
             List<String> lines = List.of("ORDER something");
@@ -97,6 +112,18 @@ class InputParserTest {
             var order = (Command.Order) cmd;
             assertEquals(List.of("János Diák", "Süsü", "Meilong", "Tianlong"),
                     order.archerNames());
+        }
+
+        @Test
+        @DisplayName("Command separators tolerate surrounding whitespace")
+        void commandSeparatorsTolerateWhitespace() {
+            var order = (Command.Order) InputParser.parseLine("ORDER Alice,Bob");
+            var correction = (Command.Correction) InputParser.parseLine("CORRECTION Alice:A");
+            var substitution = (Command.Substitution) InputParser.parseLine("SUBSTITUTE Alice->Cara");
+
+            assertEquals(List.of("Alice", "Bob"), order.archerNames());
+            assertEquals("A", correction.newCircle());
+            assertEquals("Cara", substitution.replacement());
         }
 
         @Test

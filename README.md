@@ -104,10 +104,13 @@ Where the specification was ambiguous, I made these assumptions:
 3. Corrections apply to the most recently completed round only.
 4. After a substitution, a new ORDER line is required before the next round.
 5. Each team may substitute at most once.
+6. If qualifying teams share the highest score, the result is reported as a tie.
+7. A qualifying score is finalized after all corrections following that round
+   have been read; in file mode, this happens at end-of-input.
 
 ## Testing
 
-**104 automated tests** covering:
+**118 automated tests** covering:
 
 - Scoring across all circles and rounds (parameterized)
 - Same-circle bonus (including F+F edge case)
@@ -117,6 +120,7 @@ Where the specification was ambiguous, I made these assumptions:
 - Round processing and rejection
 - Winner detection (single winner, multiple teams over 60)
 - EXPLAIN with corrections and bonuses
+- Multi-correction audit history and roster identity validation
 - **Golden test:** full sample input → exact sample output comparison
 
 ```bash

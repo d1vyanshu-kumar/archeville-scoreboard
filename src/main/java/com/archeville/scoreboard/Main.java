@@ -26,29 +26,38 @@ import java.util.List;
  */
 public class Main {
 
-    public static void main(String[] args) throws Exception {
-        List<String> lines = readLines(args);
+    public static void main(String[] args) {
+        try {
+            List<String> lines = readLines(args);
 
-        // 1. Parse the TEAMS block → create the Tournament
-        InputParser.ParseResult teamsResult = InputParser.parseTeamsBlock(lines);
-        Tournament tournament = new Tournament(teamsResult.teams());
+            // 1. Parse the TEAMS block → create the Tournament
+            InputParser.ParseResult teamsResult = InputParser.parseTeamsBlock(lines);
+            Tournament tournament = new Tournament(teamsResult.teams());
 
-        // 2. Create the engine and printer
-        PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-        ScoreboardPrinter printer = new ScoreboardPrinter(out);
-        TournamentEngine engine = new TournamentEngine(tournament, printer);
+            // 2. Create the engine and printer
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            ScoreboardPrinter printer = new ScoreboardPrinter(out);
+            TournamentEngine engine = new TournamentEngine(tournament, printer);
 
-        // 3. Process every remaining line
-        for (int i = teamsResult.nextLineIndex(); i < lines.size(); i++) {
-            engine.processLine(lines.get(i));
-            if (tournament.isFinished()) {
-                break;
+            // 3. Process every remaining line
+            for (int i = teamsResult.nextLineIndex(); i < lines.size(); i++) {
+                engine.processLine(lines.get(i));
+                if (tournament.isFinished()) {
+                    break;
+                }
             }
-        }
 
-        // 4. If input ended without a winner
-        if (!tournament.isFinished()) {
-            printer.printNoWinner();
+            // 4. Finalize a provisional winner after all final-round
+            // correction commands have been processed.
+            engine.finalizeTournamentIfEligible();
+
+            // 5. If input ended without a winner
+            if (!tournament.isFinished()) {
+                printer.printNoWinner();
+            }
+        } catch (Exception e) {
+            System.err.println("Error: " + e.getMessage());
+            System.exit(1);
         }
     }
 

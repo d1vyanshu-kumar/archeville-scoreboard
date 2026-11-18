@@ -125,6 +125,38 @@ class TournamentEngineTest {
             assertTrue(output().contains("Gyrhuna: 12"));  // 5+5+2 bonus
             assertTrue(output().contains("Gyrhuna: 2"));   // bonus section
         }
+
+        @Test
+        @DisplayName("Rejects ORDER with duplicate archer names")
+        void rejectsDuplicateOrder() {
+            engine.processLine("ORDER Alice, Alice, Dan, Eve");
+            assertTrue(output().contains("Rejected"));
+            assertTrue(output().contains("Duplicate"));
+        }
+
+        @Test
+        @DisplayName("Rejects ORDER with unknown archer")
+        void rejectsUnknownInOrder() {
+            engine.processLine("ORDER Alice, Bob, Dan, Unknown");
+            assertTrue(output().contains("Rejected"));
+            assertTrue(output().contains("not a known archer"));
+        }
+
+        @Test
+        @DisplayName("Rejects ORDER with inactive reserve")
+        void rejectsReserveInOrder() {
+            engine.processLine("ORDER Alice, Charlie, Dan, Eve");
+            assertTrue(output().contains("Rejected"));
+            assertTrue(output().contains("not an active archer"));
+        }
+
+        @Test
+        @DisplayName("Rejects ORDER with wrong number of archers")
+        void rejectsWrongCountOrder() {
+            engine.processLine("ORDER Alice, Bob, Dan");
+            assertTrue(output().contains("Rejected"));
+            assertTrue(output().contains("4 active archers"));
+        }
     }
 
     // ---------------------------------------------------------------
@@ -176,6 +208,19 @@ class TournamentEngineTest {
             engine.processLine("CORRECTION Unknown: A");
 
             assertTrue(output().contains("did not shoot"));
+        }
+
+        @Test
+        @DisplayName("Records a no-op correction in the audit trail")
+        void recordsNoOpCorrection() {
+            engine.processLine("ORDER Alice, Bob, Dan, Eve");
+            engine.processLine("A,B,C,D");
+            engine.processLine("CORRECTION Bob: B"); // Bob already has B
+
+            assertEquals(4, tournament.individualScore("Bob"));
+            assertTrue(output().contains("corrected: Bob B -> B"));
+            assertEquals(List.of(Circle.B, Circle.B),
+                    tournament.findShot("Bob", 1).circleHistory());
         }
     }
 
@@ -255,6 +300,15 @@ class TournamentEngineTest {
 
             assertTrue(output().contains("not Gyrhuna's reserve"));
         }
+
+        @Test
+        @DisplayName("Rejects substitution before the first completed round")
+        void rejectsSubstitutionBeforeFirstRound() {
+            engine.processLine("SUBSTITUTE Alice -> Charlie");
+
+            assertTrue(output().contains("between completed rounds"));
+            assertFalse(tournament.teamByName("Gyrhuna").isSubstitutionUsed());
+        }
     }
 
     // ---------------------------------------------------------------
@@ -288,6 +342,18 @@ class TournamentEngineTest {
 
             String out = output();
             assertTrue(out.contains("corrected from B"));
+        }
+
+        @Test
+        @DisplayName("Shows every accepted correction in the audit trail")
+        void showsFullMultiCorrectionHistory() {
+            engine.processLine("ORDER Alice, Bob, Dan, Eve");
+            engine.processLine("A,B,C,D");
+            engine.processLine("CORRECTION Bob: A");
+            engine.processLine("CORRECTION Bob: C");
+            engine.processLine("EXPLAIN Gyrhuna");
+
+            assertTrue(output().contains("corrections: B -> A -> C"));
         }
 
         @Test
@@ -333,6 +399,7 @@ class TournamentEngineTest {
             engine.processLine("A,A,F,F");
             engine.processLine("A,A,F,F");
 
+            engine.finalizeTournamentIfEligible();
             assertTrue(tournament.isFinished());
             assertEquals("Gyrhuna", tournament.winnerTeamName());
             assertTrue(output().contains("Game over. Gyrhuna won."));
@@ -343,14 +410,52 @@ class TournamentEngineTest {
         void highestScoreWins() {
             engine.processLine("ORDER Alice, Bob, Dan, Eve");
 
-            // Both teams score high, Gyrhuna slightly higher
+            // Both teams remain below 60 through round 4, then both qualify
+            // in round 5. Gyrhuna's 74 must beat Achni's 71.
             engine.processLine("A,A,A,A"); // G:12, A:12
             engine.processLine("A,A,A,A"); // G:26, A:26
-            engine.processLine("A,A,A,A"); // G:42, A:42
-            engine.processLine("A,A,A,B"); // G:60, A:57
+            engine.processLine("A,A,B,B"); // G:42, A:40
+            engine.processLine("A,B,A,C"); // G:57, A:54
+            engine.processLine("A,B,A,B"); // G:74, A:71
 
+            engine.finalizeTournamentIfEligible();
             assertTrue(tournament.isFinished());
             assertEquals("Gyrhuna", tournament.winnerTeamName());
+        }
+
+        @Test
+        @DisplayName("Reports a tie when qualified teams share the highest score")
+        void reportsTieAtHighestScore() {
+            engine.processLine("ORDER Alice, Bob, Dan, Eve");
+            engine.processLine("A,A,A,A");
+            engine.processLine("A,A,A,A");
+            engine.processLine("A,A,A,A");
+            engine.processLine("A,A,A,A");
+
+            engine.finalizeTournamentIfEligible();
+            assertTrue(tournament.isFinished());
+            assertEquals("Gyrhuna, Achni", tournament.winnerTeamName());
+            assertTrue(output().contains("Tie between Gyrhuna and Achni at 60 points"));
+        }
+
+        @Test
+        @DisplayName("Final-round correction can prevent a premature winner")
+        void finalRoundCorrectionCanPreventPrematureWinner() {
+            engine.processLine("ORDER Alice, Bob, Dan, Eve");
+            engine.processLine("A,A,F,F"); // 12
+            engine.processLine("A,A,F,F"); // 26
+            engine.processLine("A,A,F,F"); // 42
+            engine.processLine("A,A,F,F"); // provisional 60
+
+            assertFalse(tournament.isFinished());
+
+            // The correction is valid because it occurs after round 4 and
+            // before a later round starts. It removes both points and bonus.
+            engine.processLine("CORRECTION Bob: B");
+            assertEquals(57, tournament.teamScore("Gyrhuna"));
+
+            assertFalse(engine.finalizeTournamentIfEligible());
+            assertFalse(tournament.isFinished());
         }
 
         @Test
@@ -371,6 +476,7 @@ class TournamentEngineTest {
             engine.processLine("A,A,F,F"); // 42
             engine.processLine("A,A,F,F"); // 60 → game over
 
+            engine.finalizeTournamentIfEligible();
             int scoreAtWin = tournament.teamScore("Gyrhuna");
             engine.processLine("A,A,F,F"); // should be ignored
 
@@ -405,6 +511,17 @@ class TournamentEngineTest {
             engine.processLine("A,B,C,D");
 
             assertEquals(2, tournament.currentRound()); // round 1 processed
+        }
+
+        @Test
+        @DisplayName("Rejects round with trailing comma (broken tablet)")
+        void rejectsTrailingComma() {
+            engine.processLine("ORDER Alice, Bob, Dan, Eve");
+            engine.processLine("A,B,C,D,"); // trailing comma = 5 values, expected 4
+
+            assertTrue(output().contains("Rejected"));
+            assertTrue(output().contains("Expected 4"));
+            assertEquals(1, tournament.currentRound());
         }
 
         @Test
