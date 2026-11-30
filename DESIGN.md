@@ -14,26 +14,24 @@ earned, and declares a winner.
 - No framework (Spring, Quarkus, etc.).
 - No external libraries beyond JUnit 5 for testing.
 
-## 3. Assumptions
+## 3. Domain Invariants & Design Decisions
 
-These are decisions made where the specification is ambiguous. Each is marked
-**CONFIRMED** once the evaluator responds, or **ASSUMED** if proceeding without
-confirmation.
+Key behavioral contracts and edge-case invariants enforced by the engine:
 
-| # | Assumption | Status |
-|---|-----------|--------|
-| A1 | Individual scores do NOT include the team bonus. The bonus is a team-level concept. | ASSUMED |
-| A2 | Two F hits (both miss) do NOT earn a same-circle bonus. F means "miss", not a scoring circle. | ASSUMED |
-| A3 | A correction applies only to the most recently completed round and only to an archer who shot in that round. | ASSUMED |
-| A4 | A correction to the currently recorded circle is accepted and retained in the audit trail, even though it does not change the score. | ASSUMED |
-| A5 | The same arrow can be corrected more than once before the next round starts; the full correction sequence is retained for EXPLAIN. | ASSUMED |
-| A6 | If a round line is rejected, the next valid round line retries the same round (round number does not advance). | ASSUMED |
-| A7 | After a substitution, a new ORDER line must appear before the next round line. Round lines without a valid ORDER after substitution are rejected. | ASSUMED |
-| A8 | Each team may substitute at most once during the entire tournament. | SPEC |
-| A9 | A score of 60+ is provisional until final-round corrections have been read. The winner is finalized at end-of-input, or immediately before another round would begin. | SPEC INTERPRETATION |
-| A10 | If two or more teams reach 60+ in the same round with the same highest score, report a tie naming all tied teams. | ASSUMED |
-| A11 | If the input ends and no team has reached 60, print current standings and "No winner yet." | ASSUMED |
-| A12 | The ORDER line lists exactly two active archers per team. The order determines how comma-separated round results map to archers. | SPEC |
+| ID | Rule / Invariant | Category |
+|---|---|---|
+| R1 | Individual scores do NOT include the team bonus. The bonus is a team-level award. | Design Decision |
+| R2 | Two `F` hits (both miss) do NOT earn a same-circle bonus. `F` means miss, not a scoring circle. | Design Decision |
+| R3 | A correction applies only to the most recently completed round and only to an archer who shot in that round. | Design Decision |
+| R4 | A correction to the currently recorded circle is accepted and retained in the audit trail, even though it does not change the score. | Design Decision |
+| R5 | The same arrow can be corrected multiple times before the next round starts; the complete correction sequence is preserved for `EXPLAIN`. | Design Decision |
+| R6 | If a round line is rejected, the next valid round line retries the same round (the round number does not advance). | Design Decision |
+| R7 | After a substitution, a new `ORDER` line is required before the next round line. Round lines without a valid `ORDER` after substitution are rejected. | Design Decision |
+| R8 | Each team may substitute at most once during an entire tournament. | Core Rule |
+| R9 | A score of 60+ stays provisional until final-round corrections finish; winner finalization occurs on end-of-input or before a subsequent round begins. | Core Rule |
+| R10 | If two or more teams reach 60+ in the same round with an equal highest score, all tied teams are reported cleanly. | Design Decision |
+| R11 | If input ends before any team reaches 60, the engine prints final standings alongside `No winner yet.` | Design Decision |
+| R12 | Each `ORDER` line lists active archers (two per team), mapping comma-separated round entries deterministically. | Core Rule |
 
 ## 4. Key Design Decision: Facts Over Totals
 
@@ -124,7 +122,7 @@ before mutation.
 
 ## 9. Output Format
 
-Following the sample output exactly:
+Standard console output specification:
 - After each round: team scores, individual scores, bonus points (3 tables).
 - After a correction: same 3 tables with header "Round N (corrected: ...)".
 - After EXPLAIN: itemized point lines for the team.
@@ -139,12 +137,12 @@ Following the sample output exactly:
 | Unit | Circle scoring across rounds, bonus logic | JUnit 5 parameterized |
 | Unit | Parser for each command type | JUnit 5 |
 | Unit | Correction/substitution validation | JUnit 5 |
-| Integration | Full sample input → compare to sample output | JUnit 5 |
+| Integration | Full sample input → compare to expected output | JUnit 5 |
 | Edge cases | F+F no bonus, double correction, second sub rejected, etc. | JUnit 5 |
 
-## 11. What I Would Improve With More Time
+## 11. Roadmap
 
-- Configurable rules (different board sizes, different bonus amounts).
-- Persistent audit log to a file.
-- Interactive mode vs. file mode toggle.
-- Localization of output messages.
+- Configurable rule sets (target board size, bonus amounts, winning threshold).
+- Append-only persistent event-log export to disk / JSONL.
+- Interactive REPL mode vs. batch file-streaming toggle.
+- Localized output formatting support.

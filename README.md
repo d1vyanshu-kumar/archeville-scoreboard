@@ -1,127 +1,92 @@
-# Archeville Super-Archy Tournament Scoreboard
+# Archeville Scoreboard
 
-A Java console application that manages the scoring and state of the Archeville
-Super-Archy Tournament — a team archery competition.
+A deterministic, event-fact state engine and audit-trail scoreboard in **Java 21** (zero external runtime dependencies, **118 automated JUnit 5 tests**).
 
-## Features
+Built around a **store-the-facts, derive-the-totals** model: every arrow shot is recorded as a structured fact (`(round, archer, circle, circleHistory)`) rather than mutating running sums. Individual standings, team totals, same-circle bonuses, and multi-correction explanations (`EXPLAIN`) are always computed from the same source of truth so totals and audit history can never drift out of sync.
 
-- Team and archer registration
-- Round-based scoring with progressive point values
-- Same-circle team bonuses
-- Shot corrections with full audit trail
-- Reserve archer substitutions (one per team)
-- Invalid input detection and rejection
-- Detailed scoring explanations (EXPLAIN command)
-- Automatic winner detection
+## Architecture & Highlights
 
-## Requirements
-
-- **Java 21** or later
-
-That's it. Maven is bundled via the Maven Wrapper (`mvnw`).
-
-## Quick Start
-
-```bash
-# Build
-./mvnw clean package
-
-# Run with the sample input
-java -jar target/archeville-scoreboard-1.0.0.jar samples/sample-input.txt
-
-# Run tests
-./mvnw test
-```
-
-You can also pipe input via stdin:
-
-```bash
-cat samples/sample-input.txt | java -jar target/archeville-scoreboard-1.0.0.jar
-```
-
-## Input Format
-
-The input is a text file (UTF-8) with this structure:
-
-```
-TEAMS
-TeamName: Archer1, Archer2; reserve ReserveName
-...
-
-ORDER Archer1, Archer2, ...
-A,B,C,D,E,F                     ← round results
-CORRECTION ArcherName: Circle    ← correct last round
-SUBSTITUTE Injured -> Reserve    ← replace archer
-EXPLAIN TeamName                 ← show scoring history
-```
-
-See [samples/sample-input.txt](samples/sample-input.txt) for a complete example.
-
-## Scoring Rules
-
-| Circle | Round 1 | Round 2 | Round 3 | Round 4 | Round N |
-|--------|---------|---------|---------|---------|---------|
-| A      | 5       | 6       | 7       | 8       | N + 4   |
-| B      | 4       | 5       | 6       | 7       | N + 3   |
-| C      | 3       | 4       | 5       | 6       | N + 2   |
-| D      | 2       | 3       | 4       | 5       | N + 1   |
-| E      | 1       | 2       | 3       | 4       | N       |
-| F      | 0       | 0       | 0       | 0       | 0       |
-
-- **Bonus:** +2 points when both archers hit the same scoring circle in a round.
-  Two misses (F + F) do not earn a bonus.
-- **Winning:** The tournament ends when a team reaches 60+ points. If multiple
-  teams qualify in the same round, the highest score wins.
-
-## Design
-
-The application uses a simple layered design with no external dependencies
-(beyond JUnit 5 for testing):
+- **Fact-First State & Audit Trail (`Shot`, `Tournament`):** Every correction appends to an unmodifiable chronological `circleHistory` instead of overwriting history, preserving full multi-correction traceability for `EXPLAIN`.
+- **Recomputed Derived State (`ScoreCalculator`):** Totals and team bonuses are derived deterministically on demand, eliminating stale-counter bugs after inline corrections or reserve substitutions.
+- **Exhaustive Java 21 Dispatch (`Command` sealed interface):** Command variants (`Order`, `Round`, `Correction`, `Substitution`, `Explain`, `Blank`) use Java 21 records and sealed-type pattern matching.
+- **Zero-Exception Validation Boundaries:** Invalid commands return typed rejection results instead of throwing exceptions or partially mutating tournament state; failed rounds stay at the same round number until valid input arrives.
+- **Zero Runtime Dependencies:** Uses pure Java 21 standard library code with Maven Wrapper (`mvnw`) and JUnit 5 for tests.
 
 ```
 Input (Parser)  →  Engine  →  Output (Printer)
                      ↕
                 Domain Model
-                (Tournament, Team, Archer, Shot, Circle)
+   (Tournament, Team, Archer, Shot, Circle)
 ```
 
-**Key design decision:** Scores are computed from facts, not stored as running
-totals. Every shot is recorded as a fact `(round, archer, circle)`. Individual
-scores, team scores, and bonuses are all derived from these facts. This means:
+For architectural details, invariants, and command processing flow, see [DESIGN.md](DESIGN.md).
 
-- Corrections only change one fact — everything recomputes correctly.
-- EXPLAIN and the scoreboard use the same computation — they can never disagree.
-- Bonuses stay consistent automatically.
+## Features
 
-See [DESIGN.md](DESIGN.md) for the full technical design document.
+- Team & active/reserve archer roster registration with uniqueness checks
+- Round-based progressive scoring across concentric circles (`A` through `F`)
+- Same-circle team bonuses (`+2` when both active archers hit the same non-miss circle)
+- Post-round shot corrections with complete chronological audit trail (`CORRECTION`)
+- One-time injury substitutions (`SUBSTITUTE`) preserving historical round scores while requiring fresh archer mapping (`ORDER`)
+- Detailed itemized point & bonus breakdowns (`EXPLAIN`)
+- Invalid input rejection without state corruption
+- Tie-aware provisional & final winner detection at `60+` points
 
-## Assumptions
+## Quick Start
 
-Where the specification was ambiguous, I made these assumptions:
+Requires **Java 21+**. Maven is bundled via the Maven Wrapper (`./mvnw` / `mvnw.cmd`).
 
-1. Individual scores do **not** include the team bonus.
-2. Two misses (F + F) do **not** earn a same-circle bonus.
-3. Corrections apply to the most recently completed round only.
-4. After a substitution, a new ORDER line is required before the next round.
-5. Each team may substitute at most once.
-6. If qualifying teams share the highest score, the result is reported as a tie.
-7. A qualifying score is finalized after all corrections following that round
-   have been read; in file mode, this happens at end-of-input.
+```bash
+# Run all 118 unit and golden integration tests
+./mvnw test
+
+# Build executable shaded JAR
+./mvnw clean package
+
+# Execute with sample tournament file
+java -jar target/archeville-scoreboard-1.0.0.jar samples/sample-input.txt
+
+# Or stream commands via stdin
+cat samples/sample-input.txt | java -jar target/archeville-scoreboard-1.0.0.jar
+```
+
+## Input Format
+
+```text
+TEAMS
+TeamName: Archer1, Archer2; reserve ReserveName
+...
+
+ORDER Archer1, Archer2, ...
+A,B,C,D,E,F                     # round results mapped to active ORDER
+CORRECTION ArcherName: Circle    # correct shot in the latest round
+SUBSTITUTE Injured -> Reserve    # swap injured archer for reserve
+EXPLAIN TeamName                 # itemized scoring + correction audit history
+```
+
+See [samples/sample-input.txt](samples/sample-input.txt) and [samples/sample-output.txt](samples/sample-output.txt) for a complete trace.
+
+## Scoring Rules & Invariants
+
+| Circle | Round 1 | Round 2 | Round 3 | Round 4 | Round `N` |
+|--------|---------|---------|---------|---------|-----------|
+| `A`    | 5       | 6       | 7       | 8       | `N + 4`   |
+| `B`    | 4       | 5       | 6       | 7       | `N + 3`   |
+| `C`    | 3       | 4       | 5       | 6       | `N + 2`   |
+| `D`    | 2       | 3       | 4       | 5       | `N + 1`   |
+| `E`    | 1       | 2       | 3       | 4       | `N`       |
+| `F`    | 0       | 0       | 0       | 0       | `0`       |
+
+1. Individual totals exclude team same-circle bonuses (`+2` awarded only to the team).
+2. Double misses (`F + F`) do not award a same-circle bonus.
+3. `CORRECTION` targets the most recently completed round only, retaining multi-correction history cleanly.
+4. After `SUBSTITUTE`, a new `ORDER` line must precede the next round.
+5. Each team is limited to at most one substitution per tournament.
+6. Qualifying `60+` scores remain provisional until trailing corrections finish; equal top scores report a tie.
 
 ## Testing
 
-**118 automated tests** covering:
-
-- Scoring across all circles and rounds (parameterized)
-- Same-circle bonus (including F+F edge case)
-- Circle parsing and validation
-- Shot corrections with audit trail
-- Team substitutions and all rejection cases
-- Round processing and rejection
-- Winner detection (single winner, multiple teams over 60)
-- EXPLAIN with corrections and bonuses
-- Multi-correction audit history and roster identity validation
-- **Golden test:** full sample input → exact sample output comparison
+**118 automated JUnit 5 tests** verify domain invariants, parameterized scoring, validation rejections, substitutions, corrections, `EXPLAIN` output, and end-to-end sample execution (`GoldenTest`):
 
 ```bash
 ./mvnw test
@@ -129,32 +94,38 @@ Where the specification was ambiguous, I made these assumptions:
 
 ## Project Structure
 
-```
-├── DESIGN.md                       Technical design document
-├── README.md                       This file
-├── pom.xml                         Maven build configuration
+```text
+├── .github/workflows/ci.yml        CI workflow running JUnit 5 suite on Java 21
+├── DESIGN.md                       Technical design and invariants
+├── LICENSE                         MIT License
+├── README.md                       Project overview and usage
+├── pom.xml                         Maven build configuration (Java 21)
 ├── samples/
-│   ├── sample-input.txt            Sample tournament input
-│   └── sample-output.txt           Expected output
+│   ├── sample-input.txt            Sample tournament input stream
+│   └── sample-output.txt           Expected console output
 └── src/
     ├── main/java/com/archeville/scoreboard/
-    │   ├── Main.java               Entry point
+    │   ├── Main.java               CLI / stdin entry point
     │   ├── domain/                 Core entities (Circle, Shot, Archer, Team, Tournament)
-    │   ├── engine/                 TournamentEngine (orchestration + rules)
-    │   ├── input/                  InputParser + Command (sealed interface)
-    │   ├── output/                 ScoreboardPrinter (formatting)
-    │   └── scoring/                ScoreCalculator (points + bonus)
+    │   ├── engine/                 TournamentEngine (command dispatch & rule enforcement)
+    │   ├── input/                  InputParser + Command (Java 21 sealed interface)
+    │   ├── output/                 ScoreboardPrinter (tables & EXPLAIN audit view)
+    │   └── scoring/                ScoreCalculator (derived point & bonus formulas)
     └── test/java/com/archeville/scoreboard/
-        ├── GoldenTest.java         Full sample input/output comparison
-        ├── domain/                 Domain model tests
-        ├── engine/                 Engine tests (rules, edge cases)
-        ├── input/                  Parser tests
-        └── scoring/                Scoring tests (parameterized)
+        ├── GoldenTest.java         End-to-end sample input/output regression tests
+        ├── domain/                 Domain model, roster & shot-history tests
+        ├── engine/                 Engine state transition & edge-case tests
+        ├── input/                  Parser & validation tests
+        └── scoring/                Parameterized scoring & bonus tests
 ```
 
-## What I Would Improve With More Time
+## Roadmap
 
-- Configurable rules (board size, bonus amount, win threshold).
-- Support for concurrent tournaments.
-- Persistent audit log to file.
-- Interactive REPL mode (line-by-line input with prompts).
+- Configurable scoring tables, bonus thresholds, and target win scores via external config.
+- Append-only JSONL audit log persistence for replay and offline inspection.
+- Multi-tournament / concurrent session execution support.
+- Interactive terminal REPL mode alongside batch file streaming.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
